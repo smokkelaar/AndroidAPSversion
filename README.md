@@ -1,5 +1,7 @@
 # AAPS
 
+> **Questions about this repository?** Join [Server of Smokkelaar](https://discord.gg/XTkCwmTa97) and use `#diabetes-tech`. Dutch and English are welcome.
+
 ## GitHub Releases
 
 De APK's worden gepubliceerd bij [GitHub Releases](https://github.com/smokkelaar/AndroidAPSversion/releases).
