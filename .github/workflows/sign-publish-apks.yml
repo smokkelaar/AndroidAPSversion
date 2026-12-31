@@ -236,8 +236,30 @@ jobs:
         fi
         # New commit-specific assets leave the previous working pair intact on failure.
         gh release upload "$RELEASE_TAG" "signed/aaps-${ASSET_TAG}.apk" "signed/aaps-wear-${ASSET_TAG}.apk" --repo "$GITHUB_REPOSITORY" --clobber
-        gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false \
-          --title "$RELEASE_TITLE" --notes-file "$RUNNER_TEMP/release-notes.md"
+        if [ "$ROLLING" = "true" ]; then
+          # GitHub shows a release's publication date, which only changes when it is
+          # published again; briefly turn the rolling release back into a draft so the
+          # date below reflects this build instead of the first publication.
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=true
+        fi
+        published=false
+        for attempt in 1 2 3; do
+          if gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false \
+            --title "$RELEASE_TITLE" --notes-file "$RUNNER_TEMP/release-notes.md"; then
+            published=true
+            break
+          fi
+          if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 2))"; fi
+        done
+        if [ "$published" != true ]; then
+          # A rolling release may now be a draft. Try once more without changing its notes
+          # so a transient metadata failure does not hide the last working APK pair.
+          if [ "$ROLLING" = true ]; then
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false || true
+          fi
+          echo "Could not publish release $RELEASE_TAG after retries" >&2
+          exit 1
+        fi
     - name: Remove signing material
       if: always()
       run: |
