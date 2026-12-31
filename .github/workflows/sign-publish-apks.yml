@@ -242,8 +242,24 @@ jobs:
           # date below reflects this build instead of the first publication.
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=true
         fi
-        gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false \
-          --title "$RELEASE_TITLE" --notes-file "$RUNNER_TEMP/release-notes.md"
+        published=false
+        for attempt in 1 2 3; do
+          if gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false \
+            --title "$RELEASE_TITLE" --notes-file "$RUNNER_TEMP/release-notes.md"; then
+            published=true
+            break
+          fi
+          if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 2))"; fi
+        done
+        if [ "$published" != true ]; then
+          # A rolling release may now be a draft. Try once more without changing its notes
+          # so a transient metadata failure does not hide the last working APK pair.
+          if [ "$ROLLING" = true ]; then
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false || true
+          fi
+          echo "Could not publish release $RELEASE_TAG after retries" >&2
+          exit 1
+        fi
     - name: Remove signing material
       if: always()
       run: |

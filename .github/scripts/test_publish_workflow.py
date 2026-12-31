@@ -9,7 +9,7 @@ import yaml
 
 
 class PublicationTests(unittest.TestCase):
-    def invoke(self, rolling, fail_upload=False, channel='dev'):
+    def invoke(self, rolling, fail_upload=False, channel='dev', fail_publish_count=0):
         workflow = yaml.safe_load((Path(__file__).resolve().parents[1] /
                                    'workflows/sign-publish-apks.yml').read_text(encoding='utf-8'))
         validation = next(s['run'] for s in workflow['jobs']['publish']['steps']
@@ -22,9 +22,18 @@ gh() {
   case "$2" in
     view) printf 'false\\n' ;;
     upload) test "$FAIL_UPLOAD" != true ;;
+    edit)
+      if [[ "$*" == *'--draft=false'* ]]; then
+        attempt=$(cat publish-attempts 2>/dev/null || echo 0)
+        attempt=$((attempt + 1))
+        printf '%s\\n' "$attempt" > publish-attempts
+        test "$attempt" -gt "$FAIL_PUBLISH_COUNT"
+      fi
+      ;;
     *) return 0 ;;
   esac
 }
+sleep() { :; }
 '''
         bash = os.environ.get('TEST_BASH') or shutil.which('bash')
         if not bash:
@@ -41,7 +50,8 @@ gh() {
                    'CONTROLLER_SHA': 'c' * 40, 'GITHUB_REPOSITORY': 'owner/repo',
                    'GITHUB_RUN_ID': '123', 'ANDROID_NOTE': 'API 31',
                    'SOURCE_REPOSITORY': 'nightscout/AndroidAPS', 'PRERELEASE': 'true',
-                   'FAIL_UPLOAD': str(fail_upload).lower()}
+                   'FAIL_UPLOAD': str(fail_upload).lower(),
+                   'FAIL_PUBLISH_COUNT': str(fail_publish_count)}
             result = subprocess.run([bash, '--noprofile', '--norc'],
                                     input='set -euo pipefail\n' + fake + validation + script,
                                     text=True, capture_output=True, cwd=directory, env=env)
@@ -64,6 +74,17 @@ gh() {
         self.assertIn('aaps-upstream-v4.0.0-beta1-' + 'b' * 40 + '.apk', calls)
         self.assertIn('aaps-wear-upstream-v4.0.0-beta1-' + 'b' * 40 + '.apk', calls)
         self.assertLess(calls.index('release upload'), calls.index('release edit'))
+
+    def test_transient_publish_error_retries_and_publishes(self):
+        result, calls = self.invoke(True, fail_publish_count=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.count('--draft=false'), 2)
+
+    def test_exhausted_retries_attempt_to_restore_rolling_release(self):
+        result, calls = self.invoke(True, fail_publish_count=3)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls.count('--draft=false'), 4)
+        self.assertTrue(calls.strip().endswith('--draft=false --latest=false'))
 
     def test_failed_upload_does_not_publish_new_notes_or_delete_old_assets(self):
         result, calls = self.invoke(True, fail_upload=True)
